@@ -425,7 +425,7 @@ public class LineBuffer {
 
     private final Consumer<int[]> out;
     private final int width;
-    private int scrCol, scrRow; // The current screen cursor position
+    private int scrCol, scrRow; // scrCol == width means auto-wrap is pending on scrRow
     private int srcIdx, srcCol, srcRow; // The source state
     private int dstIdx, dstCol, dstRow; // The destination state
 
@@ -437,12 +437,10 @@ public class LineBuffer {
     }
 
     public void perform(LineBuffer dst) {
-
+      int lastSourceRow = -1;
       while (dstIdx < dst.size) {
 
         int eol = dst.findEndOfLine(dstIdx);
-        boolean needGlitchCorrection = dstIdx < eol;
-
         // Handle one dest line at a time
         while (dstIdx < eol) {
           int c = dst.data[dstIdx];
@@ -450,43 +448,34 @@ public class LineBuffer {
           if (w != 1) {
             throw new UnsupportedOperationException();
           }
-          if (srcIdx < size && new Vector(srcCol, srcRow).equals(new Vector(dstCol, dstRow))) {
-            if (data[srcIdx] == dst.data[dstIdx]) {
-              dstCol += w;
-              if (dstCol == width) {
-                dstCol = 0;
-                dstRow++;
-              }
-            } else {
+          if (srcIdx >= size || srcCol != dstCol || srcRow != dstRow || data[srcIdx] != c) {
+            // The next printable character can trigger the pending wrap itself.
+            if (scrCol != width || dstCol != 0 || dstRow != scrRow + 1) {
               moveCursor(dstCol, dstRow);
-              out.accept(new int[]{c});
-              dstCol += w;
-              if (dstCol == width) {
-                dstCol = 0;
-                dstRow++;
-              }
-              scrCol = dstCol;
-              scrRow = dstRow;
             }
-            dstIdx++;
-          } else {
-            moveCursor(dstCol, dstRow);
-            dstIdx++;
             out.accept(new int[]{c});
-            dstCol += w;
-            if (dstCol == width) {
-              dstCol = 0;
-              dstRow++;
-            }
-            scrCol = dstCol;
+            scrCol = dstCol + w;
             scrRow = dstRow;
+          }
+          dstIdx++;
+          dstCol += w;
+          if (dstCol == width) {
+            dstCol = 0;
+            dstRow++;
           }
           ensure(dstCol, dstRow);
         }
 
-        // Glitch correction if needed
-        if (needGlitchCorrection && dstCol == 0) {
-          out.accept(new int[]{' ','\r'});
+        // Materialize a newly wrapped empty row, including when the terminal must scroll.
+        if (scrCol == width && dstCol == 0 && dstRow == scrRow + 1) {
+          if (lastSourceRow == -1) {
+            lastSourceRow = getPosition(size, width).y();
+          }
+          if (dstRow > lastSourceRow) {
+            out.accept(new int[]{' ','\r'});
+            scrCol = 0;
+            scrRow++;
+          }
         }
 
         // Remove extra chars if needed
@@ -499,13 +488,16 @@ public class LineBuffer {
             moveCursor(_col, _row);
             out.accept(new int[]{'\033','[', 'K'});
           }
-        }
 
-        // We may need to issue some \n after we are done
-        while (scrRow < dstRow) {
-          out.accept(new int[]{'\n'});
-          scrRow++;
-          scrCol = 0;
+          // Advance for an explicit newline, even when its destination row is new.
+          while (scrRow < dstRow) {
+            if (scrCol == width) {
+              out.accept(new int[]{'\r'});
+            }
+            out.accept(new int[]{'\n'});
+            scrRow++;
+            scrCol = 0;
+          }
         }
       }
 
@@ -600,6 +592,11 @@ public class LineBuffer {
      * @param row the row
      */
     private void moveCursor(int col, int row) {
+      if (scrCol == width) {
+        // Cursor controls do not trigger auto-wrap. Cancel it before moving.
+        out.accept(new int[]{'\r'});
+        scrCol = 0;
+      }
       if (scrCol != col) {
         if (col == 0) {
           out.accept(new int[]{'\r'});
