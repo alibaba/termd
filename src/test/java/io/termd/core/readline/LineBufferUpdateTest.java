@@ -56,6 +56,53 @@ public class LineBufferUpdateTest {
   }
 
   @Test
+  public void testMoveLeftFromExactWrap() {
+    TestTerminal screen = new TestTerminal();
+    LineBuffer curr = new LineBuffer();
+    curr.update(new LineBuffer().insert("abcdefghabcd"), screen, 12);
+    screen.clear();
+
+    curr.update(curr.copy().setCursor(11), screen, 12);
+
+    screen.assertCodePoints("\033[1C\033[1C\033[1C\033[1C\033[1C\033[1C"
+        + "\033[1C\033[1C\033[1C\033[1C\033[1C\033[1A").assertEmpty();
+    assertEquals("abcdefghabcd", curr.toString());
+    assertEquals(11, curr.getCursor());
+  }
+
+  @Test
+  public void testInsertBeforeWrapWithUnchangedNextCell() {
+    TestTerminal screen = new TestTerminal();
+    LineBuffer curr = new LineBuffer();
+    curr.update(new LineBuffer().insert("aaaaaaaaaaaaa"), screen, 12);
+    curr.update(curr.copy().setCursor(11), screen, 12);
+    screen.clear();
+
+    curr.update(curr.copy().insert("Z"), screen, 12);
+
+    screen.assertCodePoints("Z\r\033[1C\033[1Ba\r").assertEmpty();
+    assertEquals("aaaaaaaaaaaZaa", curr.toString());
+    assertEquals(12, curr.getCursor());
+  }
+
+  @Test
+  public void testDeleteToExactWrapWithUnchangedFirstRow() {
+    TestTerminal screen = new TestTerminal();
+    LineBuffer curr = new LineBuffer();
+    curr.update(new LineBuffer().insert("aaaaaaaaa"), screen, 8);
+    curr.update(curr.copy().setCursor(0), screen, 8);
+    screen.clear();
+    LineBuffer dst = curr.copy();
+    dst.delete(1);
+
+    curr.update(dst, screen, 8);
+
+    screen.assertCodePoints("\033[1B\033[K\033[1A").assertEmpty();
+    assertEquals("aaaaaaaa", curr.toString());
+    assertEquals(0, curr.getCursor());
+  }
+
+  @Test
   public void testD() {
     TestTerminal screen = new TestTerminal();
     LineBuffer curr = new LineBuffer().insert("abc");
@@ -129,7 +176,7 @@ public class LineBufferUpdateTest {
     TestTerminal screen = new TestTerminal();
     LineBuffer curr = new LineBuffer().insert("ab\ncd");
     curr.update(new LineBuffer().insert("abcd"), screen, 4);
-    screen.assertCodePoints("\033[1Acd \r\033[K").assertEmpty();
+    screen.assertCodePoints("\033[1Acd\r\033[1B\033[K").assertEmpty();
   }
 
   @Test
@@ -137,7 +184,7 @@ public class LineBufferUpdateTest {
     TestTerminal screen = new TestTerminal();
     LineBuffer curr = new LineBuffer().insert("ab\nef");
     curr.update(new LineBuffer().insert("abcdefg"), screen, 4);
-    screen.assertCodePoints("\033[1Acd\033[1C\033[1Cg").assertEmpty();
+    screen.assertCodePoints("\033[1Acd\r\033[1C\033[1C\033[1Bg").assertEmpty();
   }
 
   @Test
